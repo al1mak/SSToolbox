@@ -24,21 +24,56 @@ def _read_settings(config):
     return values
 
 
+class SettingsWindow(forms.WPFWindow):
+    def __init__(self, values):
+        forms.WPFWindow.__init__(self, script.get_bundle_file("Settings.xaml"))
+        from System.Windows import Thickness
+        from System.Windows.Controls import ComboBox, TextBlock, TextBox
+
+        self.result = None
+        self.fields = {}
+        for key, label, default in OPTIONS:
+            caption = TextBlock()
+            caption.Text = label
+            caption.Margin = Thickness(0, 0, 0, 4)
+            self.fields_panel.Children.Add(caption)
+            if key == "fallback_type":
+                control = ComboBox()
+                for item in FALLBACK_TYPES:
+                    control.Items.Add(item)
+                value = values[key] or default
+                control.SelectedItem = value if value in FALLBACK_TYPES else None
+            else:
+                control = TextBox()
+                control.Text = values[key]
+            control.MinHeight = 28
+            control.Margin = Thickness(0, 0, 0, 12)
+            self.fields_panel.Children.Add(control)
+            self.fields[key] = control
+
+    def save_click(self, sender, args):
+        values = {}
+        for key, label, _ in OPTIONS:
+            control = self.fields[key]
+            value = control.SelectedItem if key == "fallback_type" else control.Text
+            if value is None or not value.strip():
+                self.error_text.Text = u"Заполните поле «{}».".format(label)
+                control.Focus()
+                return
+            values[key] = value.strip()
+        self.result = values
+        self.Close()
+
+    def cancel_click(self, sender, args):
+        self.Close()
+
+
 def _configure(config, values):
-    for key, label, default in OPTIONS:
-        if key == "fallback_type":
-            value = forms.ask_for_one_item(FALLBACK_TYPES, default=values[key] or default,
-                                           prompt=label, title=u"Настройки создания цепей")
-        else:
-            value = forms.ask_for_string(default=values[key] or default,
-                                         prompt=label, title=u"Настройки создания цепей")
-        if value is None:
-            return
-        if not value.strip():
-            forms.alert(u"Заполните поле «{}». Настройки не сохранены.".format(label), title=TITLE)
-            return
-        values[key] = value.strip()
-    for key, value in values.items():
+    window = SettingsWindow(values)
+    window.ShowDialog()
+    if window.result is None:
+        return
+    for key, value in window.result.items():
         config.set_option(key, value)
     script.save_config()
     forms.alert(u"Настройки создания цепей сохранены.", title=TITLE)
