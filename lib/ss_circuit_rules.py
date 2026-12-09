@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
 
+import re
+
 
 class CircuitRuleError(ValueError):
     pass
 
 
 def panel_load_names(raw_value):
-    """Разделитель графа Dynamo — запятая с пробелом."""
+    """Имена панели через точку с запятой или прежнюю запятую с пробелом."""
     names = []
     seen = set()
-    for part in (raw_value or u"").split(u", "):
+    for part in re.split(u";|, ", raw_value or u""):
         name = part.strip()
         if name and name not in seen:
             names.append(name)

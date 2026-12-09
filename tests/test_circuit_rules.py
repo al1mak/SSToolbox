@@ -12,6 +12,14 @@ from ss_circuit_rules import (
 
 
 class CircuitRulesTests(unittest.TestCase):
+    def test_panel_names_separated_by_semicolons(self):
+        names = [u"П1.1-1-1_8.2", u"В1.1-1-2_8.2", u"П1.1-3-1_8.1"]
+        self.assertEqual(panel_load_names(u"; ".join(names)), names)
+        self.assertEqual(panel_load_names(u";".join(names)), names)
+        self.assertEqual(panel_load_names(u" ; A; ;B;A; "), [u"A", u"B"])
+        self.assertEqual(panel_load_names(u"A; B, C"), [u"A", u"B", u"C"])
+        self.assertEqual(panel_load_names(None), [])
+
     def test_keeps_distinct_panel_names_in_order(self):
         self.assertEqual(panel_load_names(u"  Шлейф 2, Шлейф 1, Шлейф 2,  "),
                          [u"Шлейф 2", u"Шлейф 1"])
