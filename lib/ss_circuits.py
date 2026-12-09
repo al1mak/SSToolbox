@@ -182,7 +182,7 @@ def _can_set_text(parameter):
             and parameter.StorageType == DB.StorageType.String)
 
 
-def _create_circuit(doc, panel, name, devices, system_type, fallback_param, connector=None):
+def _create_circuit(doc, panel, name, devices, system_type, fallback_param, connectors):
     with DB.Transaction(doc, TRANSACTION_NAME) as transaction:
         if transaction.Start() != DB.TransactionStatus.Started:
             raise RuntimeError(u"Revit не смог начать транзакцию создания цепи.")
@@ -193,20 +193,29 @@ def _create_circuit(doc, panel, name, devices, system_type, fallback_param, conn
         ids = List[DB.ElementId]()
         for device in devices:
             ids.Add(device.Id)
+        details = u", ".join(u"{}:{}".format(conn.Owner.Id.Value, conn.Id)
+                             for conn in connectors)
+        stage = u"Создание по коннектору"
         try:
-            if connector is None:
-                circuit = ElectricalSystem.Create(doc, ids, system_type)
-            else:
-                circuit = ElectricalSystem.Create(connector, system_type)
+            circuit = ElectricalSystem.Create(connectors[0], system_type)
             if circuit is None:
-                raise CircuitRuleError(u"Revit не создал цепь.")
+                raise CircuitRuleError(u"ElectricalSystem.Create вернул пустой результат.")
+            if len(connectors) > 1:
+                stage = u"Добавление остальных устройств"
+                additional = DB.ConnectorSet()
+                for connector in connectors[1:]:
+                    additional.Insert(connector)
+                circuit.Add(additional)
+            stage = u"Назначение панели"
             circuit.SelectPanel(panel)
+            stage = u"Проверка состава цепи"
             doc.Regenerate()
             base = circuit.BaseEquipment
             if base is None or base.Id != panel.Id:
                 raise CircuitRuleError(u"Revit не назначил указанную панель.")
             if set(item.Id.Value for item in circuit.Elements) != set(eid.Value for eid in ids):
                 raise CircuitRuleError(u"Revit не включил в цепь точно заданный состав устройств.")
+            stage = u"Запись имени нагрузки"
             _set_load_name(circuit, name, fallback_param)
             circuit_id = circuit.Id
         except RegenerationFailedException:
@@ -215,7 +224,8 @@ def _create_circuit(doc, panel, name, devices, system_type, fallback_param, conn
         except (CircuitRuleError, ArgumentException, InvalidOperationException) as error:
             if transaction.RollBack() != DB.TransactionStatus.RolledBack:
                 raise RuntimeError(u"Revit не подтвердил откат цепи.")
-            return None, u"{}".format(error)
+            return None, u"{} | тип {} | устройство:коннектор {} | {}".format(
+                stage, system_type, details, error)
         status = transaction.Commit()
         if status == DB.TransactionStatus.RolledBack:
             return None, u"Revit отменил цепь при подтверждении транзакции."
@@ -233,7 +243,7 @@ def _record(created, issues, panel, device, name, devices, result):
 
 
 def _create_group(doc, panel, name, devices, fallback_param, fallback_type, created, issues):
-    eligible, types = [], []
+    eligible, types, candidates = [], [], []
     for device in devices:
         _, connectors, reason = _available_connectors(device, panel, False, fallback_type)
         if not connectors:
@@ -241,6 +251,7 @@ def _create_group(doc, panel, name, devices, fallback_param, fallback_type, crea
             continue
         eligible.append(device)
         types.append(set(system_type for _, system_type in connectors))
+        candidates.append(connectors)
     if not eligible:
         return
     try:
@@ -248,7 +259,10 @@ def _create_group(doc, panel, name, devices, fallback_param, fallback_type, crea
     except CircuitRuleError as error:
         _issue(issues, u"Ошибка", panel, None, name, u"{}".format(error))
         return
-    result = _create_circuit(doc, panel, name, eligible, system_type, fallback_param)
+    selected = []
+    for connectors in candidates:
+        selected.append(next(conn for conn, kind in connectors if kind == system_type))
+    result = _create_circuit(doc, panel, name, eligible, system_type, fallback_param, selected)
     _record(created, issues, panel, None, name, eligible, result)
 
 
@@ -268,7 +282,7 @@ def _create_md(doc, panel, name, devices, fallback_param, fallback_type, created
                 break
             connector, system_type = choice
             tried.add(connector.Id)
-            result = _create_circuit(doc, panel, name, [device], system_type, fallback_param, connector)
+            result = _create_circuit(doc, panel, name, [device], system_type, fallback_param, [connector])
             _record(created, issues, panel, device, name, [device], result)
             created_here = created_here or result[0] is not None
 
