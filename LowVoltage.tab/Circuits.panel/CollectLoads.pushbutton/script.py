@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+import traceback
+
 from pyrevit import DB, EXEC_PARAMS, HOST_APP, forms, script
 
 from ss_load_names import merge_load_names
@@ -166,7 +168,11 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
-        script.get_logger().exception(u"Ошибка сбора имён нагрузки.")
-        forms.alert(u"Не удалось завершить сбор нагрузок. Ошибок: 1. "
-                    u"Техническая причина — в окне вывода pyRevit.", title=TITLE)
+    except Exception as error:
+        # Диагностика доступна в самом диалоге, даже если вывод pyRevit скрыт.
+        details = traceback.format_exc()
+        forms.alert(
+            u"Не удалось завершить сбор нагрузок.\n\n{}: {}\n\n"
+            u"Полная диагностика — в разделе «Подробности» этого окна."
+            .format(type(error).__name__, error),
+            title=TITLE, expanded=details, warn_icon=True)
