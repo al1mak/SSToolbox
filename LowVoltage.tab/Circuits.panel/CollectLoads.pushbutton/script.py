@@ -144,8 +144,16 @@ def main():
             if transaction.Start() != DB.TransactionStatus.Started:
                 raise RuntimeError(u"Не удалось начать транзакцию.")
             try:
-                if not parameter.Set(new_value) or parameter.AsString() != new_value:
-                    raise RuntimeError(u"Не удалось записать список нагрузок.")
+                set_result = parameter.Set(new_value)
+                doc.Regenerate()
+                actual_value = parameter.AsString() or u""
+                if actual_value != new_value:
+                    raise RuntimeError(
+                        u"Параметр «{}» получателя {} не сохранил требуемый список.\n"
+                        u"Результат Set: {}.\nОжидалось: «{}».\nПолучено: «{}».\n"
+                        u"Операция отменена."
+                        .format(parameter_name, target.Id.Value, set_result,
+                                new_value, actual_value))
                 if transaction.Commit() != DB.TransactionStatus.Committed:
                     raise RuntimeError(u"Revit не сохранил транзакцию.")
                 changed = True
