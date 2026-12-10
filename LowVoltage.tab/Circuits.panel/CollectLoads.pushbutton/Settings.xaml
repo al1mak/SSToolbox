@@ -1,0 +1,21 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Настройки сбора нагрузок" Width="560" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False">
+    <StackPanel Margin="20">
+        <TextBlock Text="Получатель имён нагрузки" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/>
+        <TextBlock Text="Имя текстового параметра экземпляра" Margin="0,0,0,4"/>
+        <TextBox x:Name="load_param" MinHeight="28" Margin="0,0,0,12"/>
+        <TextBlock Text="Семейство из текущего проекта" Margin="0,0,0,4"/>
+        <ComboBox x:Name="family_box" MinHeight="28" MaxDropDownHeight="300" Margin="0,0,0,12"/>
+        <TextBlock Text="Типоразмер выбранного семейства" Margin="0,0,0,4"/>
+        <ComboBox x:Name="type_box" MinHeight="28" MaxDropDownHeight="300"/>
+        <TextBlock Text="Выделите один экземпляр выбранного типа вместе с устройствами-источниками."
+                   TextWrapping="Wrap" Margin="0,12,0,0"/>
+        <TextBlock x:Name="error_text" Foreground="#C0392B" TextWrapping="Wrap" Margin="0,12,0,0"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Content="Сохранить" Width="110" Height="30" IsDefault="True" Click="save_click" Margin="0,0,8,0"/>
+            <Button Content="Отмена" Width="90" Height="30" IsCancel="True" Click="cancel_click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

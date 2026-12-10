@@ -8,6 +8,49 @@ from ss_load_names import merge_load_names
 TITLE = u"Собрать нагрузки"
 
 
+def collect_symbols(doc):
+    families = {}
+    for symbol in DB.FilteredElementCollector(doc).OfClass(DB.FamilySymbol):
+        parameter = symbol.get_Parameter(DB.BuiltInParameter.SYMBOL_NAME_PARAM)
+        name = parameter.AsString() if parameter else None
+        if name:
+            families.setdefault(symbol.Family.Name, {})[name] = symbol
+    return families
+
+
+class SettingsWindow(forms.WPFWindow):
+    def __init__(self, families, parameter_name, family_name, type_name):
+        forms.WPFWindow.__init__(self, script.get_bundle_file("Settings.xaml"))
+        self.result = None
+        self.families = families
+        self.load_param.Text = parameter_name
+        self.family_box.ItemsSource = sorted(families)
+        self.family_box.SelectionChanged += self.family_changed
+        if family_name in families:
+            self.family_box.SelectedItem = family_name
+            if type_name in families[family_name]:
+                self.type_box.SelectedItem = type_name
+
+    def family_changed(self, sender, args):
+        family = self.family_box.SelectedItem
+        self.type_box.ItemsSource = sorted(self.families.get(family, {}))
+        self.type_box.SelectedIndex = -1
+        self.error_text.Text = u""
+
+    def save_click(self, sender, args):
+        parameter = self.load_param.Text.strip()
+        family = self.family_box.SelectedItem
+        type_name = self.type_box.SelectedItem
+        if not parameter or family is None or type_name is None:
+            self.error_text.Text = u"Заполните параметр, выберите семейство и его типоразмер."
+            return
+        self.result = (parameter, family, type_name)
+        self.Close()
+
+    def cancel_click(self, sender, args):
+        self.Close()
+
+
 def read_text(element, name, writable=False):
     parameters = element.GetParameters(name)
     if parameters.Count != 1:
@@ -29,29 +72,31 @@ def main():
     config = script.get_config()
     parameter_name = config.get_option("load_param", u"SMNX_Имя нагрузки")
     target_type = config.get_option("target_type", u"Ам-4")
-    if EXEC_PARAMS.config_mode:
-        parameter_name = forms.ask_for_string(
-            default=parameter_name, prompt=u"Имя текстового параметра экземпляра", title=TITLE)
-        if parameter_name is None:
-            return
-        target_type = forms.ask_for_string(
-            default=target_type, prompt=u"Точное имя типоразмера получателя (регистр не учитывается)",
-            title=TITLE)
-        if target_type is None:
-            return
-        if not parameter_name.strip() or not target_type.strip():
-            forms.alert(u"Имя параметра и типоразмер не должны быть пустыми.", title=TITLE)
-            return
-        config.set_option("load_param", parameter_name.strip())
-        config.set_option("target_type", target_type.strip())
-        script.save_config()
-        return
-
+    target_family = config.get_option("target_family", u"")
     uidoc = HOST_APP.uidoc
     doc = uidoc.Document if uidoc else None
     if doc is None or doc.IsFamilyDocument or doc.IsReadOnly or doc.IsLinked:
         forms.alert(u"Откройте доступный для записи проект Revit.", title=TITLE)
         return
+    families = collect_symbols(doc)
+    if not families:
+        forms.alert(u"В проекте нет загруженных семейств с типоразмерами.", title=TITLE)
+        return
+    configured = (target_family in families
+                  and target_type in families[target_family] and parameter_name.strip())
+    if EXEC_PARAMS.config_mode or not configured:
+        window = SettingsWindow(families, parameter_name, target_family, target_type)
+        window.ShowDialog()
+        if window.result is None:
+            return
+        parameter_name, target_family, target_type = window.result
+        config.set_option("load_param", parameter_name)
+        config.set_option("target_family", target_family)
+        config.set_option("target_type", target_type)
+        script.save_config()
+        if EXEC_PARAMS.config_mode:
+            return
+    target_symbol = families[target_family][target_type]
     elements = sorted((doc.GetElement(eid) for eid in uidoc.Selection.GetElementIds()),
                       key=lambda element: element.Id.Value)
     if len(elements) < 2:
@@ -60,13 +105,11 @@ def main():
     targets = []
     for element in elements:
         if isinstance(element, DB.FamilyInstance):
-            type_parameter = element.Symbol.get_Parameter(DB.BuiltInParameter.SYMBOL_NAME_PARAM)
-            type_name = type_parameter.AsString() if type_parameter else u""
-            if (type_name or u"").strip().lower() == target_type.strip().lower():
+            if element.Symbol.Id == target_symbol.Id:
                 targets.append(element)
     if len(targets) != 1:
-        forms.alert(u"В выделении должен быть ровно один экземпляр типа «{}». Найдено: {}."
-                    .format(target_type, len(targets)), title=TITLE)
+        forms.alert(u"В выделении должен быть ровно один экземпляр «{} : {}». Найдено: {}."
+                    .format(target_family, target_type, len(targets)), title=TITLE)
         return
     target = targets[0]
     try:
