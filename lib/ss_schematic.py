@@ -67,17 +67,44 @@ def tracked(element, schema):
     return tuple(entity.Get[String](schema.GetField(f)) for f in ("Anchor", "Source", "Slot"))
 
 
+def address_diagnostic(element, name):
+    """Explain an address failure without silently switching project parameters."""
+    params = element.GetParameters(name)
+    if params.Count == 0:
+        reason = u"нет параметра экземпляра «{}»".format(name)
+    elif params.Count != 1:
+        reason = u"параметр «{}» неоднозначен: {}".format(name, params.Count)
+    elif params[0].StorageType != DB.StorageType.String:
+        reason = u"параметр «{}» не текстовый".format(name)
+    else:
+        reason = u"параметр «{}» пуст".format(name)
+    found = []
+    for owner, label in ((element, u"экземпляр"), (element.Symbol, u"тип")):
+        for param in owner.Parameters:
+            param_name = param.Definition.Name
+            if u"адрес" in param_name.lower() or u"address" in param_name.lower():
+                found.append(u"{} ({})".format(param_name, label))
+    if found:
+        reason += u". Доступные параметры адреса: " + u"; ".join(sorted(set(found)))
+    return reason
+
+
 def collect_plan(doc, view, settings, detail_symbols, workset_id):
     issues, tasks = [], []
+    diagnostics = {"model_instances": 0, "model_panels": 0, "model_addressed": 0,
+                   "circuits": 0, "view_instances": 0, "view_details": 0,
+                   "view_addressed": 0, "owned": 0, "samples": [], "messages": []}
     # Only current document; model panels must belong to the configured workset.
     candidates = list(DB.FilteredElementCollector(doc).OfClass(DB.FamilyInstance)
                       .WherePasses(DB.ElementWorksetFilter(workset_id))
                       .WhereElementIsNotElementType())
     by_id = dict((e.Id.Value, e) for e in candidates if not e.ViewSpecific)
+    diagnostics["model_instances"] = len(by_id)
     outgoing = defaultdict(dict)
     for circuit in DB.FilteredElementCollector(doc).OfClass(ElectricalSystem):
         base = circuit.BaseEquipment
         if base is not None and base.Id.Value in by_id:
+            diagnostics["circuits"] += 1
             for load in circuit.Elements:
                 if load.Id != base.Id:
                     outgoing[base.Id.Value][load.UniqueId] = load
@@ -87,16 +114,23 @@ def collect_plan(doc, view, settings, detail_symbols, workset_id):
         if panel.ViewSpecific or (panel.Id.Value not in outgoing and
                                  (not panel.Category or panel.Category.Id != equipment_id)):
             continue
+        diagnostics["model_panels"] += 1
         try:
             address = read_address(panel, settings["model_address"], optional=True)
             if address:
                 panel_index[address].append(panel)
+                diagnostics["model_addressed"] += 1
+            else:
+                diagnostics.setdefault("model_samples", []).append(panel)
         except ValueError as error:
             issues.append((panel.Id, u"{}".format(error)))
-    details = sorted(DB.FilteredElementCollector(doc, view.Id)
-                     .OfCategory(DB.BuiltInCategory.OST_DetailComponents)
-                     .OfClass(DB.FamilyInstance).WhereElementIsNotElementType(),
-                     key=lambda e: e.Id.Value)
+    view_instances = sorted(DB.FilteredElementCollector(doc, view.Id)
+                            .OfClass(DB.FamilyInstance).WhereElementIsNotElementType(),
+                            key=lambda e: e.Id.Value)
+    diagnostics["view_instances"] = len(view_instances)
+    detail_id = DB.ElementId(DB.BuiltInCategory.OST_DetailComponents)
+    details = [e for e in view_instances if e.Category and e.Category.Id == detail_id]
+    diagnostics["view_details"] = len(details)
     schema = get_schema()
     existing, slots = set(), defaultdict(set)
     owned = set()
@@ -113,6 +147,15 @@ def collect_plan(doc, view, settings, detail_symbols, workset_id):
                 existing.add((anchor, source))
                 slots[anchor].add(int(slot))
                 owned.add(element.Id.Value)
+    diagnostics["owned"] = len(owned)
+    sample_keys = set()
+    def sample(element, reason):
+        # One representative per family/type/reason; keep large drawings readable.
+        key = (element.Symbol.Family.Name, symbol_name(element.Symbol), reason)
+        if key not in sample_keys and len(diagnostics["samples"]) < 20:
+            sample_keys.add(key)
+            diagnostics["samples"].append((element.Id, u"{} : {} | {} | {}".format(
+                key[0], key[1], element.Category.Name if element.Category else u"без категории", reason)))
     panel_count, skipped = 0, 0
     for anchor in details:
         if anchor.Id.Value in owned:
@@ -120,7 +163,9 @@ def collect_plan(doc, view, settings, detail_symbols, workset_id):
         try:
             address = read_address(anchor, settings["view_address"], optional=True)
             if not address:
+                sample(anchor, address_diagnostic(anchor, settings["view_address"]))
                 continue
+            diagnostics["view_addressed"] += 1
             matches = panel_index.get(address, [])
             if not matches:
                 issues.append((anchor.Id, u"Адрес «{}»: панель в выбранном рабочем наборе не найдена.".format(address)))
@@ -159,7 +204,31 @@ def collect_plan(doc, view, settings, detail_symbols, workset_id):
                     issues.append((load.Id, u"Панель {}: {}".format(address, error)))
         except ValueError as error:
             issues.append((anchor.Id, u"{}".format(error)))
-    return tasks, issues, panel_count, skipped
+    for element in view_instances:
+        if element.Category and element.Category.Id != detail_id:
+            sample(element, u"не «Элемент узла» — не участвует в поиске панелей схемы")
+    for element in diagnostics.pop("model_samples", []):
+        if len(diagnostics["samples"]) >= 20:
+            break
+        sample(element, u"Модель: " + address_diagnostic(element, settings["model_address"]))
+    messages = diagnostics["messages"]
+    if not details:
+        messages.append(u"На активном виде нет экземпляров категории «Элементы узлов». "
+                        u"Модельное семейство не заменяет обозначение панели на чертёжном виде.")
+    elif not diagnostics["view_addressed"] and not panel_count:
+        messages.append(u"На схеме не найдено новых обозначений с заполненным текстовым параметром «{}». "
+                        u"Проверьте точное имя параметра в настройках и адрес у панели на схеме."
+                        .format(settings["view_address"]))
+    if not diagnostics["model_instances"]:
+        messages.append(u"В рабочем наборе «{}» нет экземпляров семейств модели.".format(settings["workset"]))
+    elif not diagnostics["model_addressed"]:
+        messages.append(u"В рабочем наборе «{}» нет модельных панелей с заполненным текстовым параметром «{}»."
+                        .format(settings["workset"], settings["model_address"]))
+    if not tasks and not skipped:
+        messages.append(u"Для расстановки нужны: обозначение панели на схеме с адресом → панель модели "
+                        u"с тем же адресом в выбранном рабочем наборе → подключённая электрической цепью нагрузка "
+                        u"→ соответствие семейства и типа в настройках. Просто поставить семейство в модели недостаточно.")
+    return tasks, issues, panel_count, skipped, diagnostics
 
 
 def place(doc, view, tasks):
