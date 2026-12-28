@@ -1,5 +1,19 @@
 # Разработка скриптов pyRevit
 
+## Расстановка нагрузок: источники API и границы, 2026-12-28
+
+- [Autodesk Revit API 2024: FamilyInstances](https://help.autodesk.com/cloudhelp/2024/ENU/Revit-API/files/Revit_API_Developers_Guide/Revit_Geometric_Elements/Family_Instances/Revit_API_Revit_API_Developers_Guide_Revit_Geometric_Elements_Family_Instances_FamilyInstances_html.html):
+  точечные элементы узлов создаются перегрузкой `NewFamilyInstance(XYZ, FamilySymbol, View)`;
+  линейные требуют другой перегрузки. В команде разрешены только ViewBased-семейства элементов узлов,
+  неактивный символ активируется перед созданием.
+- [Autodesk Revit API 2024: Extensible Storage](https://help.autodesk.com/cloudhelp/2024/DEU/Revit-API/files/Revit_API_Developers_Guide/Advanced_Topics/Storing_Data_in_the_Revit_model/Revit_API_Revit_API_Developers_Guide_Advanced_Topics_Storing_Data_in_the_Revit_model_Extensible_Storage_html.html):
+  привязка размещённого элемента к панели и нагрузке хранится через Schema/Entity, без создания
+  пользовательских параметров. Постоянный GUID схемы определён в `ss_schematic.py`.
+- Используются BaseEquipment и Elements существующих ElectricalSystem, а не сопоставление имён нагрузки.
+  При нескольких цепях одной панели одна нагрузка учитывается один раз по UniqueId.
+- Все операции выполняются синхронно в контексте команды Revit; окно настроек модальное.
+  Python-тесты чистых правил не подтверждают .NET generic-вызовы Entity.Get/Set, WPF и API в IronPython.
+
 ## Источник
 
 Изучена локальная копия https://github.com/avpersiyanov-afk/LowLife в `../reference/LowLife`.
