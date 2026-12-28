@@ -34,6 +34,7 @@ class SettingsWindow(forms.WPFWindow):
         self.result = None
         self.model, self.detail, self.worksets = model, detail, worksets
         self.rows = [list(row) for row in settings["mappings"]]
+        self.editing_index = None
         self.fields = {}
         self.suggestions = catalog()
         for key, label, default in FIELDS:
@@ -49,7 +50,49 @@ class SettingsWindow(forms.WPFWindow):
         self.detail_family.ItemsSource = sorted(detail)
         self.model_family.SelectionChanged += self.model_changed
         self.detail_family.SelectionChanged += self.detail_changed
+        self.model_type.SelectionChanged += self.selection_changed
+        self.detail_type.SelectionChanged += self.selection_changed
         self.refresh()
+        if self.rows:
+            self.mapping_list.SelectedIndex = 0
+            self.edit_click(None, None)
+
+    def editor_row(self):
+        return [box.SelectedItem for box in (self.model_family, self.model_type,
+                                             self.detail_family, self.detail_type)]
+
+    def selection_changed(self, sender, args):
+        self.error_text.Text = u""
+        if all(self.editor_row()):
+            self.hint_text.Text = u"Соответствие выбрано. Кнопка «Сохранить» сохранит его вместе с остальными настройками."
+        elif self.model_family.SelectedItem is not None:
+            targets = self.suggestions.get(self.model_family.SelectedItem, [])
+            self.hint_text.Text = (u"Выберите семейство и тип схемы. Варианты из справочника: "
+                                   + (u"; ".join(targets) if targets else u"не указаны"))
+        else:
+            self.hint_text.Text = u"Выберите соответствие; «Добавить» позволяет собрать несколько строк перед сохранением."
+
+    def clear_editor(self):
+        self.editing_index = None
+        for box in (self.model_family, self.model_type, self.detail_family, self.detail_type):
+            box.SelectedItem = None
+        self.selection_changed(None, None)
+
+    def rows_to_save(self):
+        rows = [list(row) for row in self.rows]
+        row = self.editor_row()
+        if any(row):
+            if not all(row):
+                raise ValueError(u"Завершите выбор: семейство и тип модели, семейство и тип схемы.")
+            index = self.editing_index
+            if index is None:
+                index = next((i for i, old in enumerate(rows) if old[:2] == row[:2]), None)
+            if index is None:
+                rows.append(row)
+            else:
+                rows[index] = row
+        validate_rows(rows)
+        return rows
 
     def model_changed(self, sender, args):
         family = self.model_family.SelectedItem
@@ -58,16 +101,13 @@ class SettingsWindow(forms.WPFWindow):
         targets = self.suggestions.get(family, [])
         loaded = [name for name in targets if name in self.detail]
         self.detail_family.SelectedItem = loaded[0] if len(loaded) == 1 else None
-        if len(loaded) != 1:
-            self.error_text.Text = (u"В документе вариантов: {}. Выберите семейство схемы. ".format(len(targets))
-                                    + u"; ".join(targets))
-        else:
-            self.error_text.Text = u"Выберите тип схемы; документ задаёт соответствие семейств."
+        self.selection_changed(None, None)
 
     def detail_changed(self, sender, args):
         types = sorted(self.detail.get(self.detail_family.SelectedItem, {}))
         self.detail_type.ItemsSource = types
         self.detail_type.SelectedItem = types[0] if len(types) == 1 else None
+        self.selection_changed(None, None)
 
     def refresh(self):
         self.mapping_list.ItemsSource = [u"{} : {}  →  {} : {}".format(*row) for row in self.rows]
@@ -81,24 +121,26 @@ class SettingsWindow(forms.WPFWindow):
             return
         self.rows.append(row)
         self.refresh()
-        self.error_text.Text = u""
+        self.clear_editor()
 
     def remove_click(self, sender, args):
         index = self.mapping_list.SelectedIndex
         if index >= 0:
             del self.rows[index]
             self.refresh()
+            self.clear_editor()
 
     def edit_click(self, sender, args):
         index = self.mapping_list.SelectedIndex
         if index < 0:
             return
         family, typ, target, target_type = self.rows[index]
+        self.editing_index = index
         self.model_family.SelectedItem = family
         self.model_type.SelectedItem = typ
         self.detail_family.SelectedItem = target
         self.detail_type.SelectedItem = target_type
-        self.error_text.Text = u"Измените поля и нажмите «Заменить строку»."
+        self.selection_changed(None, None)
 
     def replace_click(self, sender, args):
         index = self.mapping_list.SelectedIndex
@@ -114,7 +156,7 @@ class SettingsWindow(forms.WPFWindow):
             return
         self.rows = rows
         self.refresh()
-        self.error_text.Text = u""
+        self.clear_editor()
 
     def save_click(self, sender, args):
         try:
@@ -130,13 +172,13 @@ class SettingsWindow(forms.WPFWindow):
             values["workset"] = self.workset_box.SelectedItem
             if values["workset"] is None:
                 raise ValueError(u"Выберите рабочий набор.")
-            validate_rows(self.rows)
-            for family, typ, target, target_type in self.rows:
+            rows = self.rows_to_save()
+            for family, typ, target, target_type in rows:
                 if family not in self.model or (typ != u"*" and typ not in self.model[family]):
                     raise ValueError(u"Семейство/тип модели больше не доступны: {} : {}.".format(family, typ))
                 if target_type not in self.detail.get(target, {}):
                     raise ValueError(u"Загрузите точечный элемент узла {} : {}.".format(target, target_type))
-            values["mappings"] = self.rows
+            values["mappings"] = rows
             self.result = values
             self.Close()
         except ValueError as error:
@@ -174,6 +216,8 @@ def main():
                     config.set_option(key, value)
             config.set_option("mappings_json", json.dumps(window.result["mappings"], ensure_ascii=True))
             script.save_config()
+            forms.alert(u"Настройки расстановки сохранены. Соответствий: {}."
+                        .format(len(window.result["mappings"])), title=TITLE)
         return
     view = uidoc.ActiveView
     if view is None or view.IsTemplate or view.ViewType != DB.ViewType.DraftingView:

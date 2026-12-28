@@ -23,6 +23,8 @@
                 <ComboBox x:Name="detail_family" MinHeight="28" MaxDropDownHeight="250" Margin="0,4,0,8"/>
                 <TextBlock Text="Тип схемы"/>
                 <ComboBox x:Name="detail_type" MinHeight="28" MaxDropDownHeight="250" Margin="0,4,0,8"/>
+                <TextBlock x:Name="hint_text" Foreground="#555555" TextWrapping="Wrap" Margin="0,0,0,8"
+                           Text="Выберите соответствие. Кнопка «Сохранить» учитывает заполненные поля; «Добавить» нужна для нескольких строк."/>
                 <WrapPanel Margin="0,0,0,8">
                     <Button Content="Добавить" Click="add_click" Padding="12,6" Margin="0,0,8,4"/>
                     <Button Content="Открыть строку" Click="edit_click" Padding="12,6" Margin="0,0,8,4"/>

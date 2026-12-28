@@ -2,6 +2,12 @@
 
 ## Расстановка нагрузок: источники API и границы, 2026-12-28
 
+- Исправление окна настроек: выбранные ComboBox-значения раньше не входили в self.rows до Add,
+  поэтому Save терял заполненный редактор. Теперь Save собирает копию строк вместе с редактором
+  и проверяет её до возврата результата. Отдельные SelectionChanged для типов обновляют подсказку.
+  tests/test_schematic_settings.py запускает реальные методы класса, извлечённого AST, с подставными
+  контролами без импорта Revit. Это проверяет переходы состояния, но не .NET/WPF и не файл pyRevit config.
+
 - [Autodesk Revit API 2024: FamilyInstances](https://help.autodesk.com/cloudhelp/2024/ENU/Revit-API/files/Revit_API_Developers_Guide/Revit_Geometric_Elements/Family_Instances/Revit_API_Revit_API_Developers_Guide_Revit_Geometric_Elements_Family_Instances_FamilyInstances_html.html):
   точечные элементы узлов создаются перегрузкой `NewFamilyInstance(XYZ, FamilySymbol, View)`;
   линейные требуют другой перегрузки. В команде разрешены только ViewBased-семейства элементов узлов,
