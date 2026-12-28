@@ -7,7 +7,69 @@ from Autodesk.Revit.DB.Electrical import ElectricalSystem
 from Autodesk.Revit.DB.ExtensibleStorage import Schema, SchemaBuilder, Entity, AccessLevel
 from System import Guid, String
 
-from ss_schematic_rules import mapping_for, offset, next_slot
+from ss_schematic_rules import (mapping_for, offset, next_slot, needs_annotation,
+                                annotation_token, annotation_label, UGO_FAMILY)
+
+
+def ugo_parameter(owner, name):
+    matches = owner.GetParameters(name)
+    if not matches.Count and isinstance(owner, DB.FamilyInstance):
+        matches = owner.Symbol.GetParameters(name)
+    if matches.Count != 1 or matches[0].StorageType != DB.StorageType.ElementId:
+        raise ValueError(u"Параметр УГО «{}»: требуется один параметр выбора типа семейства "
+                         u"на экземпляре или его типе.".format(name))
+    return matches[0]
+
+
+def annotation_value(doc, eid):
+    element = doc.GetElement(eid)
+    if element is None or element.Category is None or element.Category.Id != DB.ElementId(DB.BuiltInCategory.OST_GenericAnnotation):
+        raise ValueError(u"УГО не ссылается на тип категории «Типовые аннотации».")
+    if isinstance(element, DB.NestedFamilyTypeReference):
+        return annotation_token(element.FamilyName, element.TypeName)
+    if isinstance(element, DB.FamilySymbol):
+        return annotation_token(element.Family.Name, symbol_name(element))
+    raise ValueError(u"Не удалось прочитать семейство и тип УГО.")
+
+
+def collect_ugo_options(doc, symbols, parameter_name):
+    """FamilyType choices include nested, non-shared annotations invisible to collectors."""
+    options, errors = {}, set()
+    if not symbols:
+        return options, errors
+    if not parameter_name:
+        return options, {u"Укажите имя параметра УГО в настройках."}
+    owners = list(symbols.values())
+    first = owners[0]
+    ids = set(s.Id.Value for s in owners)
+    instances = (DB.FilteredElementCollector(doc).OfClass(DB.FamilyInstance)
+                 .OfCategoryId(first.Category.Id).WhereElementIsNotElementType())
+    owners += [e for e in instances if e.Symbol.Id.Value in ids]
+    parameter_ids = set()
+    applicable = {}
+    for owner in owners:
+        symbol = owner.Symbol if isinstance(owner, DB.FamilyInstance) else owner
+        name = symbol_name(symbol)
+        options.setdefault(name, {})
+        try:
+            parameter = ugo_parameter(owner, parameter_name)
+            if parameter.Id.Value not in parameter_ids:
+                from Autodesk.Revit.Exceptions import ArgumentException
+                try:
+                    values = symbol.Family.GetFamilyTypeParameterValues(parameter.Id)
+                except ArgumentException as error:
+                    raise ValueError(u"«{}» не является параметром типа вложенного семейства: {}"
+                                     .format(parameter_name, error))
+                applicable[parameter.Id.Value] = list(values)
+                parameter_ids.add(parameter.Id.Value)
+            for eid in applicable[parameter.Id.Value] + [parameter.AsElementId()]:
+                if eid == DB.ElementId.InvalidElementId:
+                    continue
+                token = annotation_value(doc, eid)
+                options[name][token] = annotation_label(token)
+        except ValueError as error:
+            errors.add(u"{}: {}".format(name, error))
+    return options, errors
 
 
 SCHEMA_GUID = Guid("6c69bc50-425f-4bdb-92b0-41204863c96b")
@@ -175,7 +237,13 @@ def collect_plan(doc, view, settings, detail_symbols, workset_id):
                 try:
                     if not isinstance(load, DB.FamilyInstance):
                         raise ValueError(u"Нагрузка не является экземпляром семейства.")
-                    family, type_name = mapping_for(settings["mappings"], load.Symbol.Family.Name, symbol_name(load.Symbol))
+                    model_family = load.Symbol.Family.Name
+                    model_type = symbol_name(load.Symbol)
+                    annotation = u""
+                    if needs_annotation(settings["mappings"], model_family, model_type):
+                        parameter = ugo_parameter(load, settings["ugo_param"])
+                        annotation = annotation_value(doc, parameter.AsElementId())
+                    family, type_name = mapping_for(settings["mappings"], model_family, model_type, annotation)
                     symbol = detail_symbols.get(family, {}).get(type_name)
                     if symbol is None:
                         raise ValueError(u"Не загружен точечный элемент узла «{} : {}».".format(family, type_name))

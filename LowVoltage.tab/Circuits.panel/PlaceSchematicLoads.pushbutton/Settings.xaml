@@ -19,6 +19,10 @@
                 <ComboBox x:Name="model_family" MinHeight="28" MaxDropDownHeight="250" Margin="0,4,0,8"/>
                 <TextBlock Text="Тип модели (* — все типы семейства; точное соответствие имеет приоритет)"/>
                 <ComboBox x:Name="model_type" MinHeight="28" MaxDropDownHeight="250" Margin="0,4,0,8"/>
+                <StackPanel x:Name="ugo_panel" Visibility="Collapsed">
+                    <TextBlock Text="УГО &lt;Типовые аннотации&gt; (необязательно)"/>
+                    <ComboBox x:Name="ugo_box" MinHeight="28" MaxDropDownHeight="250" Margin="0,4,0,8"/>
+                </StackPanel>
                 <TextBlock Text="Семейство схемы (только загруженные точечные элементы узлов)"/>
                 <ComboBox x:Name="detail_family" MinHeight="28" MaxDropDownHeight="250" Margin="0,4,0,8"/>
                 <TextBlock Text="Тип схемы"/>
