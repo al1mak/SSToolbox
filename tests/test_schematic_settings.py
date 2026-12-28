@@ -38,6 +38,7 @@ def window(rows=None, editor=None):
     win.Close = lambda: setattr(win, "closed", True)
     win.fields = dict((key, Control(text=value)) for key, value in (
         ("view_address", u"Адрес"), ("model_address", u"Адрес"),
+        ("load_source_param", u"SMNX_Имя нагрузки"), ("load_target_param", u"SMNX_Адрес устройства"),
         ("offset_x", "30"), ("offset_y", "0"), ("step_x", "20"), ("step_y", "0")))
     win.workset_box = Control(value=u"workset")
     win.model = {u"model": {u"type": object(), u"other": object()}}
@@ -52,6 +53,20 @@ def window(rows=None, editor=None):
 
 
 class SchematicSettingsTests(unittest.TestCase):
+    def test_transfer_parameter_names_are_saved(self):
+        win = window(editor=ROW)
+        win.fields["load_source_param"].Text = u"Другой источник"
+        win.save_click(None, None)
+        self.assertEqual(u"Другой источник", win.result["load_source_param"])
+        self.assertEqual(u"SMNX_Адрес устройства", win.result["load_target_param"])
+
+    def test_empty_transfer_parameter_blocks_save(self):
+        win = window(editor=ROW)
+        win.fields["load_target_param"].Text = " "
+        win.save_click(None, None)
+        self.assertIsNone(win.result)
+        self.assertFalse(win.closed)
+
     def test_save_selected_mapping_without_add(self):
         win = window(editor=ROW)
         win.save_click(None, None)

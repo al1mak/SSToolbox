@@ -10,8 +10,10 @@ from ss_schematic_rules import number, validate_rows
 
 TITLE = u"Расставить нагрузки"
 FIELDS = (
-    ("view_address", u"Параметр адреса на схеме", u"Sminex_адрес устройства"),
-    ("model_address", u"Параметр адреса в модели", u"Sminex_адрес устройства"),
+    ("view_address", u"Сопоставление панелей: параметр адреса на схеме", u"Sminex_адрес устройства"),
+    ("model_address", u"Сопоставление панелей: параметр адреса в модели", u"Sminex_адрес устройства"),
+    ("load_source_param", u"Перенос нагрузки: откуда читать в модели (параметр экземпляра)", u"SMNX_Имя нагрузки"),
+    ("load_target_param", u"Перенос нагрузки: куда записывать на схеме (параметр экземпляра)", u"SMNX_Адрес устройства"),
     ("offset_x", u"От панели до первой нагрузки: X, мм на листе", u"30"),
     ("offset_y", u"От панели до первой нагрузки: Y, мм на листе", u"0"),
     ("step_x", u"Между нагрузками: шаг X, мм на листе", u"20"),
@@ -163,6 +165,8 @@ class SettingsWindow(forms.WPFWindow):
             values = dict((key, box.Text.strip()) for key, box in self.fields.items())
             if not values["view_address"] or not values["model_address"]:
                 raise ValueError(u"Укажите оба параметра адреса.")
+            if not values["load_source_param"] or not values["load_target_param"]:
+                raise ValueError(u"Укажите параметры источника и назначения для переноса нагрузки.")
             for key in ("offset_x", "offset_y", "step_x", "step_y"):
                 number(values[key])
             if number(values["step_x"]) == 0 and number(values["step_y"]) == 0:
@@ -227,8 +231,11 @@ def main():
         forms.alert(u"Через Shift+клик выберите рабочий набор и добавьте соответствия семейств и типов.", title=TITLE)
         return
     validate_rows(settings["mappings"])
+    if not settings["load_source_param"].strip() or not settings["load_target_param"].strip():
+        forms.alert(u"Через Shift+клик задайте параметры переноса нагрузки из модели на схему.", title=TITLE)
+        return
     tasks, issues, panel_count, skipped = collect_plan(doc, view, settings, detail, worksets[settings["workset"]])
-    created = place(doc, view, tasks) if tasks else []
+    created = place(doc, view, tasks, settings) if tasks else []
     output = script.get_output()
     output.set_title(TITLE)
     print(u"Вид: {}. Сопоставлено панелей: {}. К размещению: {}. Размещено: {}. Уже размещено: {}. Замечаний/пропусков: {}. Ошибок записи: 0."

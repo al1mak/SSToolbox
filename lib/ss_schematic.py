@@ -45,6 +45,39 @@ def read_address(element, name, optional=False):
     return (p.AsString() or u"").strip()
 
 
+def text_parameter(element, name, writable=False):
+    params = element.GetParameters(name)
+    if params.Count != 1:
+        raise ValueError(u"Элемент {}: параметр экземпляра «{}», найдено {}."
+                         .format(element.Id.Value, name, params.Count))
+    parameter = params[0]
+    if parameter.StorageType != DB.StorageType.String:
+        raise ValueError(u"Элемент {}: параметр «{}» должен быть текстовым."
+                         .format(element.Id.Value, name))
+    if writable and parameter.IsReadOnly:
+        raise ValueError(u"Элемент {}: параметр «{}» недоступен для записи."
+                         .format(element.Id.Value, name))
+    return parameter
+
+
+def load_text(element, name):
+    value = text_parameter(element, name).AsString() or u""
+    if not value.strip():
+        raise ValueError(u"Параметр нагрузки «{}» пуст.".format(name))
+    return value
+
+
+def write_load_text(doc, element, name, value):
+    parameter = text_parameter(element, name, writable=True)
+    result = parameter.Set(value)
+    doc.Regenerate()
+    actual = parameter.AsString() or u""
+    if actual != value:
+        raise RuntimeError(u"Элемент {}: не удалось записать «{}». Set: {}. "
+                           u"Ожидалось: «{}». Получено: «{}»."
+                           .format(element.Id.Value, name, result, value, actual))
+
+
 def get_schema(create=False):
     schema = Schema.Lookup(SCHEMA_GUID)
     if schema is None and create:
@@ -146,13 +179,14 @@ def collect_plan(doc, view, settings, detail_symbols, workset_id):
                     symbol = detail_symbols.get(family, {}).get(type_name)
                     if symbol is None:
                         raise ValueError(u"Не загружен точечный элемент узла «{} : {}».".format(family, type_name))
+                    value = load_text(load, settings["load_source_param"])
                     slot = next_slot(slots[anchor.UniqueId])
                     dx, dy = offset(slot, settings)
                     # Paper millimetres -> view/model feet. X right, Y up.
                     x = DB.UnitUtils.ConvertToInternalUnits(dx * view.Scale, DB.UnitTypeId.Millimeters)
                     y = DB.UnitUtils.ConvertToInternalUnits(dy * view.Scale, DB.UnitTypeId.Millimeters)
                     point = anchor.Location.Point.Add(view.RightDirection.Multiply(x)).Add(view.UpDirection.Multiply(y))
-                    tasks.append((anchor, load, symbol, point, slot))
+                    tasks.append((anchor, load, symbol, point, slot, value))
                     slots[anchor.UniqueId].add(slot)
                     existing.add(key)
                 except ValueError as error:
@@ -162,18 +196,22 @@ def collect_plan(doc, view, settings, detail_symbols, workset_id):
     return tasks, issues, panel_count, skipped
 
 
-def place(doc, view, tasks):
+def place(doc, view, tasks, settings):
     created = []
     with DB.Transaction(doc, u"Расставить нагрузки на схеме") as tx:
         if tx.Start() != DB.TransactionStatus.Started:
             raise RuntimeError(u"Не удалось начать транзакцию.")
         try:
             schema = get_schema(create=True)
-            for anchor, load, symbol, point, slot in tasks:
+            for anchor, load, symbol, point, slot, value in tasks:
                 if not symbol.IsActive:
                     symbol.Activate()
                     doc.Regenerate()
                 item = doc.Create.NewFamilyInstance(point, symbol, view)
+                try:
+                    write_load_text(doc, item, settings["load_target_param"], value)
+                except (ValueError, RuntimeError) as error:
+                    raise RuntimeError(u"Нагрузка модели {}: {}".format(load.Id.Value, error))
                 entity = Entity(schema)
                 for field, value in (("Anchor", anchor.UniqueId), ("Source", load.UniqueId), ("Slot", str(slot))):
                     entity.Set[String](schema.GetField(field), value)
