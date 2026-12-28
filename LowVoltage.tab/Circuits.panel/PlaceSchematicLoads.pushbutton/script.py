@@ -227,7 +227,7 @@ def main():
         forms.alert(u"Через Shift+клик выберите рабочий набор и добавьте соответствия семейств и типов.", title=TITLE)
         return
     validate_rows(settings["mappings"])
-    tasks, issues, panel_count, skipped, diagnostics = collect_plan(doc, view, settings, detail, worksets[settings["workset"]])
+    tasks, issues, panel_count, skipped = collect_plan(doc, view, settings, detail, worksets[settings["workset"]])
     created = place(doc, view, tasks) if tasks else []
     output = script.get_output()
     output.set_title(TITLE)
@@ -235,22 +235,6 @@ def main():
           .format(escape(view.Name), panel_count, len(tasks), len(created), skipped, len(issues)))
     if not created:
         print(u"Модель не изменена.")
-    print(u"Поиск на схеме: экземпляров семейств {} → элементов узлов {} → с заполненным адресом {}. "
-          u"Ранее созданных командой обозначений: {}."
-          .format(diagnostics["view_instances"], diagnostics["view_details"],
-                  diagnostics["view_addressed"], diagnostics["owned"]))
-    print(u"Поиск в модели, рабочий набор «{}»: экземпляров {} → кандидатов в панели {} → с адресом {}. "
-          u"Цепей от панелей рабочего набора: {}."
-          .format(escape(settings["workset"]), diagnostics["model_instances"], diagnostics["model_panels"],
-                  diagnostics["model_addressed"], diagnostics["circuits"]))
-    print(u"Параметр адреса схемы: «{}». Параметр адреса модели: «{}»."
-          .format(escape(settings["view_address"]), escape(settings["model_address"])))
-    for message in diagnostics["messages"]:
-        print(escape(message))
-    if diagnostics["samples"]:
-        print(u"Примеры исключённых из поиска элементов (до 20 различных вариантов):")
-        for eid, message in diagnostics["samples"]:
-            print(u"{} | {}".format(output.linkify(eid), escape(message)))
     for item_id, load_id, anchor_id in created:
         print(u"Размещён {} | нагрузка {} | панель на схеме {}".format(
             output.linkify(item_id), output.linkify(load_id), output.linkify(anchor_id)))
